@@ -1,0 +1,35 @@
+name: Android runner preflight
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check runner capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          command -v node >/dev/null
+          command -v npm >/dev/null
+          command -v unshare >/dev/null
+          command -v ip >/dev/null
+          test -d "${ANDROID_HOME:-/nonexistent}"
+          printf 'Runner architecture: x86_64\nKVM device: present\nAndroid SDK: present\n'
+          node --version
+          npm --version
+          sudo -n unshare --net --mount --pid --fork --mount-proc sh -eu -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            printf "Isolated namespaces: available\n"
+          '
+          if command -v bwrap >/dev/null; then
+            printf 'Bubblewrap: available\n'
+          else
+            printf 'Bubblewrap: not preinstalled\n'
+          fi
