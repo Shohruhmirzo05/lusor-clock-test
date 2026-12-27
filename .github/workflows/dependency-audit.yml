@@ -47,18 +47,22 @@ jobs:
               total+=len(raw); assert total<=500*1024*1024, 'Total size exceeded'
               got='sha512-'+base64.b64encode(hashlib.sha512(raw).digest()).decode()
               assert got==sri, 'Archive integrity mismatch'
-              expanded=0; files=set(); scripts=[]; count=0; found=False
+              expanded=0; files=set(); scripts=[]; count=0; found=False; prefix=None
               with tarfile.open(fileobj=io.BytesIO(raw),mode='r|gz') as tf:
                   for member in tf:
                       count+=1; assert count<=100000
                       path=pathlib.PurePosixPath(member.name)
-                      if not (path.parts and path.parts[0]=='package' and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name):
+                      if not (path.parts and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name and re.fullmatch(r'[A-Za-z0-9_@.-]+',path.parts[0])):
                           print('ARCHIVE_PATH_REJECTED',name,v,json.dumps(member.name[:240],ensure_ascii=True))
                           raise AssertionError('Unsafe archive path')
+                      if prefix is None: prefix=path.parts[0]
+                      assert path.parts[0]==prefix, 'Multiple top-level archive directories'
                       assert member.isdir() or member.isfile(), 'Unexpected archive type'
-                      assert member.name not in files, 'Duplicate archive path'; files.add(member.name)
+                      assert len(path.parts)>1 or member.isdir(), 'Top-level entry must be directory'
+                      canonical=path.as_posix()
+                      assert canonical not in files, 'Duplicate canonical archive path'; files.add(canonical)
                       expanded+=member.size; assert expanded<=256*1024*1024, 'Expanded archive limit'
-                      if member.name=='package/package.json':
+                      if path.parts==(prefix,'package.json'):
                           assert member.isfile() and member.size<2*1024*1024
                           md=json.load(tf.extractfile(member)); assert md.get('name')==name and md.get('version')==v
                           scripts=sorted(set(md.get('scripts',{})) & lifecycle); found=True
