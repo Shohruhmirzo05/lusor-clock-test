@@ -1,0 +1,74 @@
+name: Lusor dependency audit
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: lusor-static-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Resolve dependency lock and inspect archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          mkdir "$work/home" "$work/cache"
+          cd "$work"
+          printf '%s\n' '{"name":"isolated-lusor-audit","version":"1.0.0","private":true,"dependencies":{"lusor-ai":"0.2.10"}}' > package.json
+          env -i HOME="$work/home" PATH="$PATH" npm_config_cache="$work/cache" npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null npm_config_registry=https://registry.npmjs.org/ npm install --package-lock-only --ignore-scripts --no-audit --no-fund --loglevel=error
+          python3 - <<'PY'
+          import base64,gzip,hashlib,io,json,pathlib,re,tarfile,urllib.request,urllib.parse
+          lock=pathlib.Path('package-lock.json').read_bytes()
+          data=json.loads(lock)
+          P=data['packages']; root=P['node_modules/lusor-ai']
+          expected='sha512-qSS1FrOOuJVQRriacKr3AJJ2x37CoCiRErTGFne5ZGVi81k3Sdz+Qwoaefl531YdESx4B9djO3w/ZRa7R445Fw=='
+          assert root['version']=='0.2.10' and root['integrity']==expected
+          seen={}; findings=[]; total=0
+          lifecycle={'preinstall','install','postinstall','prepublish','prepare','preprepare','postprepare'}
+          for loc,p in sorted(P.items()):
+              if not loc: continue
+              name=loc.rsplit('node_modules/',1)[1]; v=p['version']; sri=p['integrity']; url=p['resolved']
+              assert re.fullmatch(r'(?:@[a-z0-9._~-]+/)?[a-z0-9._~-]+',name,re.I), 'Invalid package name'
+              assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?',v), 'Invalid version'
+              parsed=urllib.parse.urlsplit(url)
+              assert parsed.scheme=='https' and parsed.netloc=='registry.npmjs.org' and not parsed.query and not parsed.fragment, 'Non-registry dependency'
+              assert re.fullmatch(r'sha512-[a-zA-Z0-9+/]+={0,2}',sri), 'Missing SHA512'
+              ident=(name,v,sri,url)
+              if ident in seen: continue
+              with urllib.request.urlopen(url,timeout=30) as res:
+                  assert res.geturl()==url, 'Unexpected redirect'
+                  raw=res.read(64*1024*1024+1)
+              assert len(raw)<=64*1024*1024, 'Compressed archive size exceeded'
+              total+=len(raw); assert total<=500*1024*1024, 'Total size exceeded'
+              got='sha512-'+base64.b64encode(hashlib.sha512(raw).digest()).decode()
+              assert got==sri, 'Archive integrity mismatch'
+              expanded=0; files=set(); scripts=[]; count=0; found=False
+              with tarfile.open(fileobj=io.BytesIO(raw),mode='r|gz') as tf:
+                  for member in tf:
+                      count+=1; assert count<=100000
+                      path=pathlib.PurePosixPath(member.name)
+                      assert path.parts and path.parts[0]=='package' and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name, 'Unsafe archive path'
+                      assert member.isdir() or member.isfile(), 'Unexpected archive type'
+                      assert member.name not in files, 'Duplicate archive path'; files.add(member.name)
+                      expanded+=member.size; assert expanded<=256*1024*1024, 'Expanded archive limit'
+                      if member.name=='package/package.json':
+                          assert member.isfile() and member.size<2*1024*1024
+                          md=json.load(tf.extractfile(member)); assert md.get('name')==name and md.get('version')==v
+                          scripts=sorted(set(md.get('scripts',{})) & lifecycle); found=True
+              assert found, 'Missing package metadata'
+              if scripts: findings.append((name,v,scripts))
+              seen[ident]={'name':name,'version':v,'integrity':sri,'lifecycle':scripts,'entries':count}
+          for x in seen.values(): print('DEP',x['name'],x['version'],x['integrity'],'lifecycle='+','.join(x['lifecycle']))
+          report=json.dumps(list(seen.values()),sort_keys=True,separators=(',',':')).encode()
+          print('LOCK_SHA256',hashlib.sha256(lock).hexdigest())
+          print('ARCHIVE_MANIFEST_SHA256',hashlib.sha256(report).hexdigest())
+          print('VERIFIED_ARCHIVES',len(seen),'COMPRESSED_BYTES',total)
+          encoded=base64.b64encode(gzip.compress(lock,mtime=0)).decode()
+          for i in range(0,len(encoded),100): print('LOCK_B64',encoded[i:i+100])
+          print('INSTALL_LIFECYCLE_REVIEW_REQUIRED',len(findings))
+          print('STATIC_ONLY_RUNTIME_NOT_AUTHORIZED')
+          PY
