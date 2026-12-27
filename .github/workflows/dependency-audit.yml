@@ -47,7 +47,7 @@ jobs:
               total+=len(raw); assert total<=500*1024*1024, 'Total size exceeded'
               got='sha512-'+base64.b64encode(hashlib.sha512(raw).digest()).decode()
               assert got==sri, 'Archive integrity mismatch'
-              expanded=0; files=set(); scripts=[]; count=0; found=False; prefix=None
+              expanded=0; files={}; scripts=[]; count=0; found=False; prefix=None
               with tarfile.open(fileobj=io.BytesIO(raw),mode='r|gz') as tf:
                   for member in tf:
                       count+=1; assert count<=100000
@@ -60,7 +60,10 @@ jobs:
                       assert member.isdir() or member.isfile(), 'Unexpected archive type'
                       assert len(path.parts)>1 or member.isdir(), 'Top-level entry must be directory'
                       canonical=path.as_posix()
-                      assert canonical not in files, 'Duplicate canonical archive path'; files.add(canonical)
+                      if canonical in files:
+                          print('ARCHIVE_DUPLICATE_REJECTED',name,v,json.dumps({'canonical':canonical[:240],'current':member.name[:240],'type':member.type.hex(),'previous':files[canonical]},ensure_ascii=True))
+                          raise AssertionError('Duplicate canonical archive path')
+                      files[canonical]={'name':member.name[:240],'type':member.type.hex(),'mode':member.mode}
                       expanded+=member.size; assert expanded<=256*1024*1024, 'Expanded archive limit'
                       if path.parts==(prefix,'package.json'):
                           assert member.isfile() and member.size<2*1024*1024
