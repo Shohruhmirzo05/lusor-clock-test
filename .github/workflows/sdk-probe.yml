@@ -1,0 +1,96 @@
+name: Trusted Android SDK and sandbox probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: trusted-android-sdk-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install signed Ubuntu sandbox utility only
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          test "$VERSION_CODENAME" = noble
+          test "$(uname -m)" = x86_64
+          base=$(mktemp -d)
+          chmod 755 "$base"
+          mkdir -p "$base/lists/partial"
+          cat > "$base/ubuntu.list" <<'EOF'
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+          EOF
+          aptopts=(-o "Dir::Etc::sourcelist=$base/ubuntu.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$base/lists" -o Acquire::AllowInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
+          sudo apt-get "${aptopts[@]}" update
+          bwrap_ver=$(apt-cache "${aptopts[@]}" policy bubblewrap | awk '/Candidate:/{print $2;exit}')
+          acl_ver=$(apt-cache "${aptopts[@]}" policy acl | awk '/Candidate:/{print $2;exit}')
+          [[ "$bwrap_ver" =~ ^[0-9][A-Za-z0-9.+:~_-]*$ ]]
+          [[ "$acl_ver" =~ ^[0-9][A-Za-z0-9.+:~_-]*$ ]]
+          sudo apt-get "${aptopts[@]}" install -y --no-install-recommends "bubblewrap=$bwrap_ver" "acl=$acl_ver"
+          dpkg-query -W -f='TRUSTED_DEB ${Package} ${Version}\n' bubblewrap acl
+          rm -rf "$base"
+      - name: Fetch official AOSP system image and record revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          timeout 360 "$sdkmanager" --install emulator 'system-images;android-34;default;x86_64' </dev/null > /tmp/trusted-sdk-probe.log 2>&1 || { echo SDK_INSTALL_OR_LICENSE_BLOCKED; exit 1; }
+          python3 - "$ANDROID_HOME" <<'PY'
+          import pathlib,re,sys,hashlib
+          sdk=pathlib.Path(sys.argv[1])
+          for label,p in [('EMULATOR',sdk/'emulator'),('IMAGE',sdk/'system-images/android-34/default/x86_64'),('PLATFORM_TOOLS',sdk/'platform-tools')]:
+              src=p/'source.properties'; rev=next(x.split('=',1)[1].strip() for x in src.read_text().splitlines() if x.startswith('Pkg.Revision=')); assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)*',rev)
+              print(label+'_REVISION',rev)
+              manifest=p/'package.xml'
+              if manifest.is_file(): print(label+'_MANIFEST_SHA256',hashlib.sha256(manifest.read_bytes()).hexdigest())
+          PY
+      - name: Verify rootless mount, network and KVM device access
+        shell: bash
+        run: |
+          set -euo pipefail
+          u=lusor-probe
+          ns=lusor-probe
+          base=$(mktemp -d)
+          chmod 755 "$base"
+          mkdir "$base/run"
+          sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"
+          sudo chown "$u:$u" "$base/run"
+          sudo setfacl -m "u:$u:rw" /dev/kvm
+          sudo ip netns add "$ns"
+          sudo ip -n "$ns" link set lo up
+          cleanup() {
+            sudo ip netns delete "$ns" || true
+            sudo userdel "$u" || true
+            sudo rm -rf "$base"
+          }
+          trap cleanup EXIT
+          node_root=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+          java_root=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")
+          sudo ip netns exec "$ns" sudo -u "$u" env -i PATH=/usr/bin:/usr/sbin /usr/bin/bwrap \
+            --unshare-user --unshare-pid --unshare-uts --unshare-ipc --die-with-parent --new-session --cap-drop ALL \
+            --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/alternatives /etc/alternatives \
+            --proc /proc --dev /dev --dev-bind /dev/kvm /dev/kvm --tmpfs /tmp --dir /run \
+            --ro-bind "$node_root" /tool-node --ro-bind "$java_root" /tool-java --ro-bind "$ANDROID_HOME" /sdk --bind "$base/run" /work --chdir /work --clearenv \
+            --setenv PATH /tool-node/bin:/tool-java/bin:/sdk/platform-tools:/sdk/emulator:/sdk/cmdline-tools/latest/bin:/usr/bin:/usr/sbin:/bin \
+            --setenv HOME /work/home --setenv JAVA_HOME /tool-java --setenv ANDROID_HOME /sdk --setenv ANDROID_SDK_ROOT /sdk --setenv LANG C.UTF-8 \
+            /bin/bash -ec '
+              test "$(id -u)" -ne 0
+              test ! -e /home/runner
+              test "$(ip -o link show | wc -l)" -eq 1
+              test -z "$(ip route show default)"
+              test -z "$(ip -6 route show default)"
+              mkdir -p "$HOME"
+              python3 -c "import os,fcntl; fd=os.open(\"/dev/kvm\",os.O_RDWR|os.O_CLOEXEC); assert fcntl.ioctl(fd,0xAE00,0)==12; os.close(fd); print(\"KVM_IOCTL_PASS\")"
+              node --version
+              java -version
+              adb --version
+              emulator -version
+              echo ROOTLESS_MOUNT_NETWORK_RUNTIME_PASS
+            '
