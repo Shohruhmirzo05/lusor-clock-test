@@ -1,0 +1,764 @@
+name: Isolated Clock independent lifecycle validation
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: isolated-clock-independent-lifecycle
+  cancel-in-progress: false
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Verify audited lock and stage archives without scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d)
+          trap 'if [ "${staged_ok:-false}" != true ]; then rm -rf "$base"; fi' EXIT
+          mkdir "$base/app" "$base/home" "$base/cache" "$base/archives"
+          touch "$base/user.npmrc" "$base/global.npmrc"
+          cd "$base/app"
+          printf '%s\n' '{"name":"isolated-lusor-audit","version":"1.0.0","private":true,"dependencies":{"lusor-ai":"0.2.10"}}' > package.json
+          base64 -d <<'LOCK_B64' | gzip -d > package-lock.json
+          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
+          0rZjO/LfSIZ/O/3917/9f/s/z4BO6wAA
+          LOCK_B64
+          printf '%s  package-lock.json\n' 960e3a91d1a34cb86e735b71bed04a51ecc09290daa37610613e406000e90366 | sha256sum --check --status
+          python3 - "$base/archives" <<'PY'
+          import hashlib,base64,json,pathlib,urllib.request,urllib.parse,sys,re
+          p=pathlib.Path(sys.argv[1]); lock=json.load(open('package-lock.json'))
+          assert lock['packages']['node_modules/lusor-ai']['version']=='0.2.10'
+          exact={(x['resolved'],x['integrity']) for k,x in lock['packages'].items() if k}
+          assert len(exact)==125
+          for i,(url,sri) in enumerate(sorted(exact)):
+              u=urllib.parse.urlsplit(url)
+              assert u.scheme=='https' and u.netloc=='registry.npmjs.org' and not u.query and not u.fragment
+              assert re.fullmatch(r'sha512-[A-Za-z0-9+/]+={0,2}',sri)
+              with urllib.request.urlopen(url,timeout=30) as r:
+                  assert r.geturl()==url
+                  data=r.read(64*1024*1024+1)
+              assert len(data)<=64*1024*1024
+              assert 'sha512-'+base64.b64encode(hashlib.sha512(data).digest()).decode()==sri
+              (p/f'{i:04d}.tgz').write_bytes(data)
+          print('AUDITED_ARCHIVES_MATCH',len(exact))
+          PY
+          npm_clean() {
+            env -i HOME="$base/home" PATH="$PATH" npm_config_userconfig="$base/user.npmrc" npm_config_globalconfig="$base/global.npmrc" npm_config_cache="$base/cache" npm_config_registry=https://registry.npmjs.org/ npm "$@"
+          }
+          for archive in "$base"/archives/*.tgz; do
+            npm_clean cache add "$archive" --ignore-scripts --loglevel=error >/dev/null
+          done
+          npm_clean ci --offline --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
+          python3 - <<'PY'
+          import json,pathlib,re
+          root=pathlib.Path('node_modules/lusor-ai')
+          p=json.loads((root/'package.json').read_text())
+          assert p['version']=='0.2.10'
+          b=p['bin']
+          assert isinstance(b,dict) and 'lusor-ai' in b
+          q=pathlib.PurePosixPath(b['lusor-ai'])
+          assert not q.is_absolute() and '..' not in q.parts
+          assert (root/q).is_file()
+          print('LOCKED_INSTALL_WITHOUT_SCRIPTS_PASS')
+          print('CLI_ENTRY',str(q))
+          PY
+          chmod -R a+rX "$base/app"
+          rm -rf "$base/archives" "$base/cache" "$base/home"
+          rm -f "$base/user.npmrc" "$base/global.npmrc"
+          printf 'LUSOR_STAGED_APP=%s\n' "$base/app" >> "$GITHUB_ENV"
+          staged_ok=true
+      - name: Install signed Ubuntu emulator client library
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          test "$VERSION_CODENAME" = noble
+          base=$(mktemp -d)
+          chmod 755 "$base"
+          mkdir -p "$base/lists/partial"
+          cat > "$base/ubuntu.list" <<'EOF'
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+          EOF
+          aptopts=(-o "Dir::Etc::sourcelist=$base/ubuntu.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$base/lists" -o Acquire::AllowInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
+          sudo apt-get "${aptopts[@]}" update
+          pulse_ver=$(apt-cache "${aptopts[@]}" policy libpulse0 | awk '/Candidate:/{print $2;exit}')
+          [[ "$pulse_ver" =~ ^[0-9][A-Za-z0-9.+:~_-]*$ ]]
+          sudo apt-get "${aptopts[@]}" install -y --no-install-recommends "libpulse0=$pulse_ver"
+          dpkg-query -W -f='TRUSTED_DEB ${Package} ${Version}\n' libpulse0
+          test -e /usr/lib/x86_64-linux-gnu/libpulse.so.0
+          /sbin/ldconfig -p | grep 'libpulse.so.0'
+          sudo rm -rf "$base"
+      - name: Stage official exact Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          command -v setfacl >/dev/null
+          command -v setpriv >/dev/null
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          timeout 360 "$sdkmanager" --install emulator 'system-images;android-34;default;x86_64' </dev/null >/tmp/chroot-sdk.log 2>&1 || { echo SDK_INSTALL_OR_LICENSE_BLOCKED; exit 1; }
+          python3 - "$ANDROID_HOME" <<'PY'
+          import pathlib,sys
+          sdk=pathlib.Path(sys.argv[1])
+          for label,rel,expected in [('EMULATOR','emulator','37.3.10'),('IMAGE','system-images/android-34/default/x86_64','2'),('PLATFORM_TOOLS','platform-tools','37.0.3')]:
+              rev=next(x.split('=',1)[1].strip() for x in (sdk/rel/'source.properties').read_text().splitlines() if x.startswith('Pkg.Revision=')); assert rev==expected,(label,rev,expected)
+              print(label+'_REVISION',rev)
+          PY
+      - name: Probe dedicated nonroot chroot and run clean emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$LUSOR_STAGED_APP"
+          test -f "$LUSOR_STAGED_APP/node_modules/lusor-ai/dist/cli.js"
+          test "$(sha256sum "$LUSOR_STAGED_APP/package-lock.json" | cut -d' ' -f1)" = 960e3a91d1a34cb86e735b71bed04a51ecc09290daa37610613e406000e90366
+          base=$(mktemp -d)
+          chmod 755 "$base"
+          mkdir "$base/rootfs" "$base/work"
+          u=lusor-chroot-probe
+          sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"
+          uid=$(id -u "$u"); gid=$(id -g "$u")
+          sudo chown "$uid:$gid" "$base/work"
+          sudo setfacl -m "u:$u:rw" /dev/kvm
+          cleanup() {
+            sudo setfacl -x "u:$u" /dev/kvm || true
+            sudo userdel "$u" || true
+            sudo rm -rf "$base"
+          }
+          trap cleanup EXIT
+          cat > "$base/probe.sh" <<'PROBE'
+          #!/bin/bash
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(id -u)" = "$EXPECTED_UID"
+          test ! -e /home/runner
+          test ! -e /github
+          test ! -e /workspace
+          test "$(ip -o link show | wc -l)" -eq 1
+          test -z "$(ip route show default)"
+          test -z "$(ip -6 route show default)"
+          python3 - <<'PY'
+          import os,fcntl
+          lines=dict(x.split(':',1) for x in open('/proc/self/status') if ':' in x)
+          for key in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb'):
+              assert int(lines[key].strip(),16)==0,key
+          assert lines['NoNewPrivs'].strip()=='1'
+          assert not lines['Groups'].strip()
+          for key in os.environ:
+              assert not any(x in key.upper() for x in ('TOKEN','SECRET','API_KEY','PASSWORD'))
+          fd=os.open('/dev/kvm',os.O_RDWR|os.O_CLOEXEC)
+          assert fcntl.ioctl(fd,0xAE00,0)==12
+          os.close(fd)
+          print('NONROOT_ZERO_CAPS_NO_NEW_PRIVS_KVM_IOCTL_PASS')
+          PY
+          for m in /usr /sdk /tool-node /tool-java /app; do
+            findmnt -n -o OPTIONS --target "$m" | grep -Eq '(^|,)ro(,|$)'
+          done
+          node --version
+          java -version
+          adb --version
+          test -e /usr/lib/x86_64-linux-gnu/libpulse.so.0
+          emulator -version
+          echo TRUSTED_MOUNTED_RUNTIME_PASS
+          mkdir -p "$HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          printf 'no\n' | avdmanager create avd --force --name clock-test --package 'system-images;android-34;default;x86_64' >/work/avd.log 2>&1 || { echo AVD_CREATE_FAILED; exit 1; }
+          emulator -avd clock-test -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -accel on -gpu software >/work/emulator.log 2>&1 &
+          emu=$!
+          trap 'kill "$emu" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device || { echo EMULATOR_DEVICE_TIMEOUT; exit 1; }
+          ready=false
+          for attempt in $(seq 1 60); do
+            kill -0 "$emu" || { echo EMULATOR_EXITED; exit 1; }
+            if [ "$(adb shell -T getprop sys.boot_completed | tr -d '\r')" = 1 ]; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true || { echo EMULATOR_BOOT_TIMEOUT; exit 1; }
+          test "$(adb devices | awk '$2=="device"{n++} END{print n+0}')" = 1
+          adb shell -T pm path com.android.deskclock >/work/clock-package.txt
+          grep -q '^package:' /work/clock-package.txt
+          echo TRUSTED_AOSP_CLOCK_EMULATOR_BOOT_PASS
+          printf '%s  /app/package-lock.json\n' 960e3a91d1a34cb86e735b71bed04a51ecc09290daa37610613e406000e90366 | sha256sum --check --status
+          adb shell -T am start -a android.intent.action.SHOW_TIMERS -p com.android.deskclock >/work/clock-launch.log 2>&1
+          sleep 2
+          adb shell -T dumpsys activity activities >/work/foreground-before.txt
+          grep -Eq '(mResumedActivity|topResumedActivity).*com\.android\.deskclock' /work/foreground-before.txt || { echo CLOCK_FOREGROUND_NOT_VERIFIED; exit 1; }
+          mkdir -p /work/results
+          cli=(node /app/node_modules/lusor-ai/dist/cli.js)
+          if ! timeout 75 "${cli[@]}" interact --direct '[{"type":"state"}]' --read tree --artifacts /work/results >/work/lusor-state.json 2>/work/lusor-state.stderr; then
+            echo LUSOR_LOCAL_DIRECT_STATE_FAILED
+            exit 1
+          fi
+          adb shell -T dumpsys activity activities >/work/foreground-after.txt
+          grep -Eq '(mResumedActivity|topResumedActivity).*com\.android\.deskclock' /work/foreground-after.txt || { echo CLOCK_FOREGROUND_CHANGED; exit 1; }
+          python3 - <<'PY'
+          import json,pathlib,re
+          p=pathlib.Path('/work/lusor-state.json'); assert p.stat().st_size <= 2*1024*1024,'LUSOR_OUTPUT_TOO_LARGE'
+          obj=json.loads(p.read_bytes())
+          assert isinstance(obj,dict) and not obj.get('error'),'LUSOR_RESULT_ERROR'
+          sid=obj.get('id'); assert isinstance(sid,str) and re.fullmatch(r'local-[A-Za-z0-9_-]{1,128}',sid),'LUSOR_LOCAL_ID_REQUIRED'
+          pathlib.Path('/work/interaction-id').write_text(sid)
+          def walk(v,depth=0):
+              if depth>8: return
+              if isinstance(v,str) and len(v)<2000000 and v.lstrip().startswith(('{','[')):
+                  try: yield from walk(json.loads(v),depth+1)
+                  except (ValueError,TypeError): pass
+              elif isinstance(v,dict):
+                  if type(v.get('seq')) is int and isinstance(v.get('elements'),list): yield v
+                  for k in ('screen','state','data','result','results','output','snapshot'):
+                      if k in v: yield from walk(v[k],depth+1)
+              elif isinstance(v,list):
+                  for x in v[:30]: yield from walk(x,depth+1)
+          snaps=list(walk(obj.get('output')))
+          if not snaps: snaps=list(walk(obj))
+          assert snaps,'LUSOR_STATE_SCHEMA_NOT_FOUND'
+          snap=snaps[-1]; seq=snap['seq']; elems=snap['elements']
+          assert 0<=seq<1000000 and 0<len(elems)<=500,'LUSOR_STATE_BOUNDS'
+          labels=re.compile(r'(?:clock|alarms?|timers?|stopwatch|bedtime|start(?: timer)?|stop(?: timer)?|pause(?: timer)?|resume(?: timer)?|reset(?: timer)?|delete(?: timer)?|add(?: timer)?|cancel|clear|hours?|minutes?|seconds?|set|label|more options|navigate up|backspace|number pad|timer [0-9]+ of [0-9]+)',re.I)
+          time=re.compile(r'[0-9]{1,2}(?::[0-9]{2}){1,2}|[0-9]|[0-9]{1,2}\s?(?:h|m|s|hours?|minutes?|seconds?)(?:[, ]+[0-9]{1,2}\s?(?:h|m|s|hours?|minutes?|seconds?)){0,2}',re.I)
+          resource=re.compile(r'(?:com\.android\.deskclock|android):id/[A-Za-z0-9_]{1,80}')
+          seen_clock=False; out=[]
+          for e in elems:
+              if not isinstance(e,dict): continue
+              ref=e.get('ref')
+              if not isinstance(ref,str) or not re.fullmatch(r'e[0-9]{1,5}',ref): continue
+              row={'ref':ref}
+              for k in ('text','desc','value'):
+                  v=e.get(k)
+                  if isinstance(v,str) and len(v)<=80 and (labels.fullmatch(v.strip()) or time.fullmatch(v.strip())):
+                      row[k]=v.strip()
+              v=e.get('id') or e.get('res')
+              if isinstance(v,str) and resource.fullmatch(v):
+                  row['resource']=v
+                  if v.startswith('com.android.deskclock:'): seen_clock=True
+              if any(str(row.get(k,'')).lower() in ('timer','timers','clock','stopwatch','alarm','alarms') for k in ('text','desc')): seen_clock=True
+              if len(row)>1: out.append(row)
+          assert seen_clock and out,'EXPECTED_CLOCK_SELECTORS_NOT_OBSERVED'
+          print('CLOCK_SNAPSHOT_SEQ',seq,'TOTAL_ELEMENTS',len(elems),'ALLOWLISTED',len(out))
+          for row in out[:80]: print('CLOCK_ELEMENT '+json.dumps(row,ensure_ascii=True,separators=(',',':')))
+          print('LUSOR_LOCAL_AOSP_CLOCK_SNAPSHOT_PASS')
+          PY
+          id=$(cat /work/interaction-id)
+          [[ "$id" =~ ^local-[A-Za-z0-9_-]{1,128}$ ]]
+          cat > /work/timer-review.py <<'PYREVIEW'
+          import json, pathlib, re, subprocess, time
+          
+          P='com.android.deskclock:id/'
+          ROOT=pathlib.Path('/work')
+          SID=(ROOT/'interaction-id').read_text().strip()
+          assert re.fullmatch(r'local-[A-Za-z0-9_-]{1,128}',SID)
+          CLI=['node','/app/node_modules/lusor-ai/dist/cli.js','interact','--id',SID,'--read','tree','--artifacts','/work/results']
+          phase='initial'
+          last=None
+          serial=0
+          recoveries=0
+          
+          def require(ok, code):
+              if not ok: raise AssertionError(code)
+          
+          def foreground():
+              p=subprocess.run(['adb','shell','-T','dumpsys','activity','activities'],capture_output=True,timeout=15)
+              require(p.returncode==0 and re.search(rb'(mResumedActivity|topResumedActivity).*com\.android\.deskclock',p.stdout),'WRONG_FOREGROUND')
+          
+          def decode(v):
+              if isinstance(v,str) and len(v)<2_000_000 and v.lstrip().startswith(('[','{')):
+                  try:return json.loads(v)
+                  except ValueError:return None
+              return v
+          
+          def walk(v, depth=0):
+              if depth>8:return
+              v=decode(v)
+              if isinstance(v,dict):
+                  if type(v.get('seq')) is int and isinstance(v.get('elements'),list): yield v
+                  for k in ('screen','state','data','result','results','output','snapshot'):
+                      if k in v:yield from walk(v[k],depth+1)
+              elif isinstance(v,list):
+                  for e in v[:100]:yield from walk(e,depth+1)
+          
+          def category(value):
+              s=str(value or '').lower()
+              for pattern,label in [('stale_ref','STALE_REF'),('timeout','TIMEOUT'),('busy:','BUSY'),('ambiguous','AMBIGUOUS'),('not_found','NOT_FOUND'),('not found','NOT_FOUND'),('action_failed','ACTION_FAILED'),('passcode','REFUSED'),('refused','REFUSED')]:
+                  if pattern in s:return label
+              return 'UNKNOWN'
+          
+          def turn(actions):
+              global serial
+              foreground()
+              serial+=1
+              try:
+                  p=subprocess.run(CLI+['--direct',json.dumps(actions,separators=(',',':'))],capture_output=True,timeout=48)
+                  (ROOT/f'review-turn-{serial:03}.json').write_bytes(p.stdout)
+                  (ROOT/f'review-turn-{serial:03}.stderr').write_bytes(p.stderr)
+              except subprocess.TimeoutExpired:
+                  return None,'TIMEOUT'
+              if len(p.stdout)>2_000_000:return None,'OUTPUT_TOO_LARGE'
+              try:o=json.loads(p.stdout)
+              except ValueError:return None,'INVALID_JSON'
+              if not isinstance(o,dict):return None,'INVALID_JSON'
+              if o.get('id') not in (None,SID):return None,'SESSION_CHANGED'
+              if p.returncode!=0 or o.get('error'):
+                  return None,category(o.get('error'))
+              snaps=list(walk(o.get('output')))
+              if not snaps:snaps=list(walk(o))
+              return (snaps[-1] if snaps else None),'OK'
+          
+          def validate(s):
+              global last
+              require(isinstance(s,dict) and type(s.get('seq')) is int and 0<=s['seq']<1000000 and isinstance(s.get('elements'),list) and 0<len(s['elements'])<=500,'SNAPSHOT_SCHEMA')
+              require(any(isinstance(e,dict) and str(e.get('id') or e.get('res') or '').startswith(P) for e in s['elements']),'CLOCK_IDS_MISSING')
+              foreground()
+              last=s
+              return s
+          
+          def state():
+              for _ in range(2):
+                  s,k=turn({'type':'state'})
+                  if s is not None and k=='OK':return validate(s)
+              raise AssertionError('STATE_'+k)
+          
+          def rid(e):return str(e.get('id') or e.get('res') or '')
+          def el(s,name):
+              xs=[e for e in s['elements'] if isinstance(e,dict) and rid(e)==P+name]
+              require(len(xs)==1,'UNIQUE_'+name.upper())
+              return xs[0]
+          def has(s,name):
+              return any(isinstance(e,dict) and rid(e)==P+name for e in s['elements'])
+          def labels(e):
+              return {str(e.get(k,'')).strip().lower() for k in ('text','desc')}
+          def named(s,name,expected):
+              e=el(s,name)
+              require(bool(labels(e)&set(expected)),'LABEL_'+name.upper())
+              return e
+          
+          def seconds(e):
+              for k in ('text','desc'):
+                  v=e.get(k)
+                  if not isinstance(v,str):continue
+                  q=re.sub(r'[\u200e\u200f\u202a-\u202e]','',v).strip()
+                  m=re.fullmatch(r'(?:(\d{1,3}):)?(\d{1,2}):(\d{2})',q)
+                  if m:return (int(m[1] or 0))*3600+int(m[2])*60+int(m[3])
+                  units=re.findall(r'(\d{1,3})\s*(hours?|minutes?|seconds?|h|m|s)\b',q,re.I)
+                  if units and not re.sub(r'[\s,]+','',re.sub(r'\d{1,3}\s*(hours?|minutes?|seconds?|h|m|s)\b','',q,flags=re.I)):
+                      return sum(int(n)*{'h':3600,'m':60,'s':1}[u[0].lower()] for n,u in units)
+              raise AssertionError('TIME_FORMAT')
+          def setup(s):return seconds(el(s,'timer_setup_time'))
+          def count(s):return seconds(el(s,'timer_time_text'))
+          def is_setup(s,v):return has(s,'timer_setup_time') and not has(s,'timer_time_text') and setup(s)==v
+          def running(s):return has(s,'timer_time_text') and has(s,'fab') and bool(labels(el(s,'fab'))&{'stop','stop timer','pause','pause timer'})
+          def paused(s):return has(s,'timer_time_text') and has(s,'fab') and bool(labels(el(s,'fab'))&{'start','start timer','resume','resume timer'})
+          def check(s,p):return s is not None and p(s)
+          
+          def tap(s,name,pre,post,expected=None,volatile=False):
+              global recoveries
+              require(pre(s),'PRECONDITION_'+name.upper())
+              for attempt in range(2):
+                  e=el(s,name)
+                  if expected is not None: require(bool(labels(e)&set(expected)),'LABEL_'+name.upper())
+                  if volatile:
+                      action={'type':'tap','res':P+name}
+                  else:
+                      ref=e.get('ref')
+                      require(isinstance(ref,str) and re.fullmatch(r'e[0-9]{1,5}',ref),'REF_FORMAT')
+                      action={'type':'tap','ref':ref,'seq':s['seq']}
+                  after,k=turn([action,{'type':'wait','ms':400},{'type':'state'}])
+                  if after is not None and k=='OK':
+                      after=validate(after)
+                      if post(after):return after
+                  # Even if the tap response was uncertain, re-read instead of tapping again.
+                  after=state()
+                  if post(after):
+                      recoveries+=1
+                      return after
+                  # Only an explicitly stale ref is documented to have done nothing.
+                  # Retry once only if the observed prior state is still exactly correct.
+                  if k=='STALE_REF' and not volatile and attempt==0 and pre(after):
+                      recoveries+=1
+                      s=after
+                      continue
+                  raise AssertionError('ACTION_'+name.upper()+'_'+k+'_POSTCONDITION_NOT_MET')
+              raise AssertionError('STALE_REF_LIMIT')
+          
+          def record(name, **values):
+              require(all(type(v) is int and 0<=v<=360000 for v in values.values()),'EVIDENCE_BOUNDS')
+              print('REVIEW_CHECK '+json.dumps({'name':name,**values},separators=(',',':')),flush=True)
+          
+          def duration(digits):
+              raw=digits.rjust(6,'0')
+              return int(raw[:2])*3600+int(raw[2:4])*60+int(raw[4:])
+          
+          def type_digit(s, prior, digit):
+              before=duration(prior); after=duration(prior+digit)
+              return tap(s,'timer_setup_digit_'+digit,lambda a:is_setup(a,before),lambda a:is_setup(a,after))
+          
+          def backspace(s, prior):
+              before=duration(prior); after=duration(prior[:-1])
+              return tap(s,'timer_setup_delete',lambda a:is_setup(a,before),lambda a:is_setup(a,after))
+          
+          # Independent UI evidence uses only ADB read-only window/tree commands.
+          # Every state-changing action remains a single documented Lusor direct tap.
+          import xml.etree.ElementTree as ET
+          import hashlib
+          xml_serial=0
+          
+          def independent_state():
+              global xml_serial,last
+              for _ in range(2):
+                  foreground()
+                  xml_serial+=1
+                  target='/data/local/tmp/clock-review-%03d.xml'%xml_serial
+                  try:
+                      p=subprocess.run(['adb','shell','-T','uiautomator','dump',target],capture_output=True,timeout=25)
+                      if p.returncode!=0 or b'ERROR:' in p.stdout+p.stderr:continue
+                      q=subprocess.run(['adb','shell','-T','cat',target],capture_output=True,timeout=12)
+                      if q.returncode!=0 or not 0<len(q.stdout)<=2_000_000:continue
+                      tree=ET.fromstring(q.stdout)
+                  except (subprocess.TimeoutExpired,ET.ParseError):
+                      continue
+                  elements=[]
+                  for n in tree.iter('node'):
+                      if n.get('package')!='com.android.deskclock':continue
+                      resource=n.get('resource-id','')
+                      m=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n.get('bounds',''))
+                      if not m or not resource.startswith(P):continue
+                      x,y,x2,y2=map(int,m.groups())
+                      if not (0<=x<x2<=4000 and 0<=y<y2<=4000):continue
+                      elements.append({'id':resource,'text':n.get('text',''),'desc':n.get('content-desc',''),'frame':[x,y,x2-x,y2-y]})
+                  if elements:
+                      foreground()
+                      s={'seq':xml_serial,'elements':elements}
+                      last=s
+                      return s
+              # Capture only a disposable synthetic screen to ephemeral runner storage.
+              # The digest is diagnostic only; never claim visual verification from it.
+              try:
+                  p=subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True,timeout=12)
+                  if p.returncode==0 and p.stdout.startswith(b'\x89PNG') and len(p.stdout)<=12_000_000:
+                      (ROOT/'independent-capture-failed.png').write_bytes(p.stdout)
+                      print('READ_ONLY_SCREEN_CAPTURE_AVAILABLE',hashlib.sha256(p.stdout).hexdigest(),flush=True)
+              except subprocess.TimeoutExpired:pass
+              raise AssertionError('INDEPENDENT_UI_DUMP_UNAVAILABLE')
+          
+          def coord_tap(s,name,pre,post,expected):
+              global recoveries
+              require(pre(s),'PRECONDITION_'+name.upper())
+              e=named(s,name,expected)
+              frame=e.get('frame')
+              require(isinstance(frame,list) and len(frame)==4 and all(type(v) is int for v in frame),'CONTROL_FRAME')
+              x,y,w,h=frame
+              require(0<=x<x+w<=4000 and 0<=y<y+h<=4000,'CONTROL_BOUNDS')
+              # A fresh, verified resource + label + observed frame supplies the point.
+              # One raw coordinate tap through Lusor, never ADB input or retry.
+              _,kind=turn({'type':'tap','x':x+w//2,'y':y+h//2})
+              print('LUSOR_COORDINATE_ACTION_RESULT',name,kind,flush=True)
+              time.sleep(1)
+              observed=independent_state()
+              require(post(observed),'INDEPENDENT_POSTCONDITION_'+name.upper())
+              if kind!='OK':recoveries+=1
+              return observed
+          
+          try:
+              s=state()
+              require(is_setup(s,0),'INITIAL_NOT_EMPTY')
+              phase='create'
+              digits=''
+              for n in '10203':
+                  s=type_digit(s,digits,n);digits+=n
+              D=duration(digits)
+              require(D==3723 and setup(s)==D,'NEW_DURATION')
+              record('create',seconds=setup(s))
+              phase='start'
+              s=tap(s,'fab',lambda a:is_setup(a,D),running,{'start','start timer'})
+              a=count(s);time.sleep(2);s=state();b=count(s)
+              require(running(s) and D-60<=a<=D and 0<b<a,'COUNTDOWN_NOT_DECREASING')
+              record('start',before=a,after=b)
+              phase='pause_independent'
+              # Use the last fresh successful Lusor screen, not a stale position.
+              s=coord_tap(s,'fab',running,paused,{'stop','stop timer','pause','pause timer'})
+              a=count(s);time.sleep(2);s=independent_state();b=count(s)
+              require(paused(s) and a>0 and a==b,'PAUSE_NOT_STABLE')
+              record('pause_independent',before=a,after=b)
+              phase='resume_independent'
+              s=coord_tap(s,'fab',paused,running,{'start','start timer','resume','resume timer'})
+              a=count(s);time.sleep(2);s=independent_state();b=count(s)
+              require(running(s) and 0<b<a,'RESUME_NOT_DECREASING')
+              record('resume_independent',before=a,after=b)
+              phase='reset_independent'
+              s=coord_tap(s,'fab',running,paused,{'stop','stop timer','pause','pause timer'})
+              s=coord_tap(s,'reset_add',paused,lambda a:paused(a) and count(a)==D,{'reset','reset timer'})
+              require(count(s)==D,'RESET_NOT_ORIGINAL')
+              record('reset_independent',seconds=count(s))
+              phase='delete_independent'
+              s=coord_tap(s,'left_button',lambda a:paused(a) and count(a)==D,lambda a:is_setup(a,0),{'delete','delete timer'})
+              require(is_setup(s,0),'DELETE_NOT_EMPTY')
+              record('delete_independent',seconds=setup(s))
+              print('REVIEW_POSTCONDITION_RECOVERIES',recoveries,flush=True)
+              print('LUSOR_ANDROID_CLOCK_INDEPENDENT_LIFECYCLE_PASS',flush=True)
+          except Exception as e:
+              tag=str(e)
+              if not re.fullmatch(r'[A-Z0-9_]{1,110}',tag):tag='UNEXPECTED_EXCEPTION'
+              print('REVIEW_PHASE_FAILED',phase,tag,flush=True)
+              if last:
+                  for e in last['elements'][:100]:
+                      resource=rid(e)
+                      if not re.fullmatch(r'com\.android\.deskclock:id/(?:timer[A-Za-z0-9_]{0,65}|fab|reset_add|left_button|right_button)',resource):continue
+                      row={'resource':resource}
+                      for k in ('text','desc'):
+                          v=e.get(k)
+                          if isinstance(v,str) and len(v)<=64 and re.fullmatch(r'(?:start(?: timer)?|stop(?: timer)?|pause(?: timer)?|resume(?: timer)?|reset(?: timer)?|delete(?: timer)?|add timer|cancel|[0-9]{1,3}(?::[0-9]{2}){1,2}|[0-9]{2}h [0-9]{2}m [0-9]{2}s|\+1:00)',v,re.I):row[k]=v
+                      print('REVIEW_DIAGNOSTIC '+json.dumps(row,ensure_ascii=True,separators=(',',':')),flush=True)
+              raise SystemExit(1)
+          PYREVIEW
+          python3 /work/timer-review.py
+          timeout 20 "${cli[@]}" interact --id "$id" --stop --artifacts /work/results >/work/lusor-stop.json 2>/work/lusor-stop.stderr || { echo LUSOR_LOCAL_STOP_FAILED; exit 1; }
+          PROBE
+          cat > "$base/namespace.sh" <<'NS'
+          #!/bin/bash
+          set -euo pipefail
+          base=$1; uid=$2; gid=$3; node_root=$4; java_root=$5; sdk=$6; app=$7
+          root="$base/rootfs"
+          mount --make-rprivate /
+          mount -t tmpfs -o mode=0755,nosuid,nodev,noexec,size=64m tmpfs "$root"
+          trap 'umount -R "$root" || true' EXIT
+          mkdir -p "$root"/{usr,etc,dev,proc,sys/devices/system/cpu,tmp,run,work,sdk,tool-node,tool-java,app}
+          ln -s usr/bin "$root/bin"; ln -s usr/sbin "$root/sbin"; ln -s usr/lib "$root/lib"; ln -s usr/lib64 "$root/lib64"
+          ro_bind() {
+            local src=$1 dst=$2
+            mount --bind "$src" "$dst"
+            mount -o remount,bind,ro,nosuid,nodev "$dst"
+          }
+          ro_bind /usr "$root/usr"
+          ro_bind "$node_root" "$root/tool-node"
+          ro_bind "$java_root" "$root/tool-java"
+          ro_bind "$sdk" "$root/sdk"
+          ro_bind "$app" "$root/app"
+          ro_bind /sys/devices/system/cpu "$root/sys/devices/system/cpu"
+          for name in ld.so.cache; do touch "$root/etc/$name"; ro_bind "/etc/$name" "$root/etc/$name"; done
+          for name in fonts alternatives; do mkdir "$root/etc/$name"; ro_bind "/etc/$name" "$root/etc/$name"; done
+          printf 'root:x:0:0:root:/nonexistent:/usr/sbin/nologin\nprobe:x:%s:%s:probe:/work/home:/usr/sbin/nologin\n' "$uid" "$gid" > "$root/etc/passwd"
+          printf 'root:x:0:\nprobe:x:%s:\n' "$gid" > "$root/etc/group"
+          printf 'hosts: files\npasswd: files\ngroup: files\n' > "$root/etc/nsswitch.conf"
+          printf '127.0.0.1 localhost\n::1 localhost\n' > "$root/etc/hosts"
+          : > "$root/etc/resolv.conf"
+          mount -t proc -o nosuid,nodev,noexec,hidepid=2 proc "$root/proc"
+          mkdir "$root/dev/shm"
+          mount -t tmpfs -o mode=1777,nosuid,nodev,noexec,size=256m tmpfs "$root/dev/shm"
+          for dev in null zero random urandom kvm; do
+            touch "$root/dev/$dev"
+            mount --bind "/dev/$dev" "$root/dev/$dev"
+            mount -o remount,bind,rw,nosuid,noexec,dev "$root/dev/$dev"
+          done
+          ln -s /proc/self/fd "$root/dev/fd"
+          ln -s /proc/self/fd/0 "$root/dev/stdin"; ln -s /proc/self/fd/1 "$root/dev/stdout"; ln -s /proc/self/fd/2 "$root/dev/stderr"
+          mount -t tmpfs -o mode=1777,nosuid,nodev,noexec,size=1g tmpfs "$root/tmp"
+          mount --bind "$base/work" "$root/work"
+          mount -o remount,bind,rw,nosuid,nodev,noexec "$root/work"
+          touch "$root/probe.sh"; ro_bind "$base/probe.sh" "$root/probe.sh"
+          ip link set lo up
+          test "$(ip -o link show | wc -l)" -eq 1
+          test -z "$(ip route show default)"
+          chroot "$root" /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+            /usr/bin/env -i PATH=/tool-node/bin:/tool-java/bin:/sdk/platform-tools:/sdk/emulator:/sdk/cmdline-tools/latest/bin:/usr/bin:/usr/sbin:/bin HOME=/work/home JAVA_HOME=/tool-java ANDROID_HOME=/sdk ANDROID_SDK_ROOT=/sdk ANDROID_AVD_HOME=/work/avd ANDROID_USER_HOME=/work/android XDG_RUNTIME_DIR=/work/runtime LANG=C.UTF-8 EXPECTED_UID="$uid" \
+            /bin/bash /probe.sh
+          NS
+          chmod 644 "$base/probe.sh" "$base/namespace.sh"
+          node_root=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+          java_root=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")
+          sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin unshare --mount --net --pid --fork --kill-child=SIGKILL /bin/bash "$base/namespace.sh" "$base" "$uid" "$gid" "$node_root" "$java_root" "$ANDROID_HOME" "$LUSOR_STAGED_APP"
