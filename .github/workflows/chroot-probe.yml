@@ -10,6 +10,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Install signed Ubuntu emulator client library
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          test "$VERSION_CODENAME" = noble
+          base=$(mktemp -d)
+          chmod 755 "$base"
+          mkdir -p "$base/lists/partial"
+          cat > "$base/ubuntu.list" <<'EOF'
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+          EOF
+          aptopts=(-o "Dir::Etc::sourcelist=$base/ubuntu.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$base/lists" -o Acquire::AllowInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
+          sudo apt-get "${aptopts[@]}" update
+          pulse_ver=$(apt-cache "${aptopts[@]}" policy libpulse0 | awk '/Candidate:/{print $2;exit}')
+          [[ "$pulse_ver" =~ ^[0-9][A-Za-z0-9.+:~_-]*$ ]]
+          sudo apt-get "${aptopts[@]}" install -y --no-install-recommends "libpulse0=$pulse_ver"
+          dpkg-query -W -f='TRUSTED_DEB ${Package} ${Version}\n' libpulse0
+          test -e /usr/lib/x86_64-linux-gnu/libpulse.so.0
+          /sbin/ldconfig -p | grep 'libpulse.so.0'
+          sudo rm -rf "$base"
       - name: Stage official exact Android SDK
         shell: bash
         run: |
@@ -77,6 +100,7 @@ jobs:
           node --version
           java -version
           adb --version
+          test -e /usr/lib/x86_64-linux-gnu/libpulse.so.0
           emulator -version
           echo TRUSTED_MOUNTED_RUNTIME_PASS
           mkdir -p "$HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" "$XDG_RUNTIME_DIR"
