@@ -448,7 +448,7 @@ jobs:
           cat > /work/clock-test.js <<'JS'
           const APP='com.android.deskclock';
           const P=APP+':id/';
-          const checks=[]; let phase='initial'; let last=null; let retries=0;
+          const checks=[]; let phase='initial'; let subaction='snapshot'; let last=null; let retries=0; let selectorRecoveries=0; let failureClass='NONE';
           const fail=(code)=>{throw new Error('CLOCK_TEST_'+code);};
           const assert=(ok,code)=>{if(!ok)fail(code);};
           const rawrid=e=>String(e.res||e.id||'');
@@ -492,33 +492,74 @@ jobs:
           async function settled(check){for(let i=0;i<6;i++){const s=await snap();if(check(s))return s;await phone.wait(250);}fail('UI_TRANSITION_TIMEOUT');}
           const running=s=>hasId(s,'timer_time_text')&&s.elements.some(e=>rid(e)===P+'fab'&&has(e,STOP));
           const paused=s=>hasId(s,'timer_time_text')&&s.elements.some(e=>rid(e)===P+'fab'&&has(e,START));
+          function classify(err){
+            const msg=String(err&&err.message||err||'');
+            if(/StaleRefError|stale_ref/i.test(msg))return 'STALE_REF';
+            if(/TimeoutError|timed?\s*out|timeout/i.test(msg))return 'TIMEOUT';
+            if(/ambiguous|multiple matches|not unique/i.test(msg))return 'AMBIGUOUS';
+            if(/not found|no element|no match|missing target/i.test(msg))return 'NOT_FOUND';
+            if(/screen changed|screen_changed|invalidated/i.test(msg))return 'SCREEN_CHANGED';
+            if(/no valid.*frame|no.*bounds/i.test(msg))return 'NO_FRAME';
+            if(/refused|denied|blocked|not allowed|permission/i.test(msg))return 'REJECTED';
+            if(/invalid.*selector|unsupported.*target|unknown.*method/i.test(msg))return 'INVALID_SELECTOR';
+            if(/transport|disconnect|device offline|connection|ECONN/i.test(msg))return 'TRANSPORT';
+            return 'UNKNOWN';
+          }
+          async function pauseVolatileFab(){
+            subaction='fab_precheck';
+            let s=await snap();
+            assert(running(s)&&countdown(s)>12,'RUNNING_FAB_PRECHECK');
+            fab(s,STOP); // unique resource + expected current Stop label
+            subaction='fab_selector_tap';
+            let problem='NONE';
+            try {
+              const r=await phone.tap({id:P+'fab'},{timeout:4000});
+              if(r&&typeof r==='object'&&(r.ok===false||r.error||r.code==='stale_ref'))problem=classify(r.error||r.code||'unknown');
+            } catch(err){problem=classify(err);}
+            // The same resource's meaning changes to Start immediately if the action worked.
+            // Never repeat this toggle after an uncertain result.
+            failureClass=problem;
+            subaction='fab_postcheck';
+            for(let i=0;i<5;i++){
+              s=await snap();
+              if(paused(s)){
+                if(problem!=='NONE')selectorRecoveries++;
+                failureClass='NONE';
+                return s;
+              }
+              assert(running(s)&&countdown(s)>0,'VOLATILE_FAB_UNEXPECTED_STATE');
+              await phone.wait(250);
+            }
+            fail(problem==='NONE'?'VOLATILE_FAB_NOT_PAUSED':'VOLATILE_FAB_'+problem);
+          }
           try {
             let s=await snap(); assert(hasId(s,'timer_setup')&&!hasId(s,'timer_time_text')&&setup(s)===0,'NOT_EMPTY_SETUP');
-            phase='create';
+            phase='create';subaction='keypad';
             for(const [digit,expected] of [['2',2],['0',20],['0',120]]){
               await tap(s=>element(s,'timer_setup_digit_'+digit,'DIGIT_UNIQUE'));
               s=await settled(s=>hasId(s,'timer_setup_time')&&setup(s)===expected);
             }
             checks.push({name:'create',seconds:setup(s)});
-            phase='start'; await tap(s=>{assert(setup(s)===120,'CREATE_DURATION_CHANGED');return fab(s,START);});
-            s=await settled(running); let a=countdown(s); assert(a>0&&a<=120&&a>=90,'START_DURATION'); await phone.wait(1800); s=await settled(running); let b=countdown(s); assert(b>0&&b<a,'NO_COUNTDOWN'); checks.push({name:'start',before:a,after:b});
-            phase='pause'; await tap(s=>{assert(running(s),'NOT_RUNNING');return fab(s,STOP);});
-            s=await settled(paused);a=countdown(s);await phone.wait(1800);s=await settled(paused);b=countdown(s);assert(a>0&&a===b,'NOT_PAUSED');checks.push({name:'pause',before:a,after:b});
-            phase='resume';await tap(s=>{assert(paused(s),'NOT_PAUSED');return fab(s,START);});
-            s=await settled(running);a=countdown(s);await phone.wait(1800);s=await settled(running);b=countdown(s);assert(b>0&&b<a,'NO_RESUMED_COUNTDOWN');checks.push({name:'resume',before:a,after:b});
-            phase='reset'; await tap(s=>{assert(running(s),'NOT_RUNNING_FOR_RESET');return fab(s,STOP);});
+            phase='start';subaction='start_selector';await tap(s=>{assert(setup(s)===120,'CREATE_DURATION_CHANGED');return fab(s,START);});
+            subaction='start_measure';s=await settled(running); let a=countdown(s); assert(a>0&&a<=120&&a>=90,'START_DURATION'); await phone.wait(1800); s=await settled(running); let b=countdown(s); assert(b>0&&b<a,'NO_COUNTDOWN'); checks.push({name:'start',before:a,after:b});
+            phase='pause'; s=await pauseVolatileFab();subaction='pause_measure';
+            a=countdown(s);await phone.wait(1800);s=await settled(paused);b=countdown(s);assert(a>0&&a===b,'NOT_PAUSED');checks.push({name:'pause',before:a,after:b});
+            phase='resume';subaction='resume_selector';await tap(s=>{assert(paused(s),'NOT_PAUSED');return fab(s,START);});
+            subaction='resume_measure';s=await settled(running);a=countdown(s);await phone.wait(1800);s=await settled(running);b=countdown(s);assert(b>0&&b<a,'NO_RESUMED_COUNTDOWN');checks.push({name:'resume',before:a,after:b});
+            phase='reset'; await pauseVolatileFab();subaction='reset_selector';
             await settled(paused);await tap(s=>{assert(paused(s),'NOT_PAUSED_FOR_RESET');const e=element(s,'reset_add','RESET_UNIQUE');assert(has(e,['reset','reset timer']),'RESET_LABEL');return e;});
-            s=await settled(s=>paused(s)&&countdown(s)===120);checks.push({name:'reset',seconds:countdown(s)});
-            phase='delete';await tap(s=>{assert(paused(s)&&countdown(s)===120,'DELETE_STATE_CHANGED');return one(s,e=>rid(e).startsWith(P)&&rid(e)!==P+'timer_setup_delete'&&has(e,['delete','delete timer']),'DELETE_UNIQUE');});
-            s=await settled(s=>hasId(s,'timer_setup')&&!hasId(s,'timer_time_text')&&setup(s)===0);checks.push({name:'delete',setupSeconds:setup(s)});
-            return {status:'PASS',checks,staleRetries:retries};
+            subaction='reset_measure';s=await settled(s=>paused(s)&&countdown(s)===120);checks.push({name:'reset',seconds:countdown(s)});
+            phase='delete';subaction='delete_selector';await tap(s=>{assert(paused(s)&&countdown(s)===120,'DELETE_STATE_CHANGED');return one(s,e=>rid(e).startsWith(P)&&rid(e)!==P+'timer_setup_delete'&&has(e,['delete','delete timer']),'DELETE_UNIQUE');});
+            subaction='delete_measure';s=await settled(s=>hasId(s,'timer_setup')&&!hasId(s,'timer_time_text')&&setup(s)===0);checks.push({name:'delete',setupSeconds:setup(s)});
+            return {status:'PASS',checks,staleRetries:retries,selectorRecoveries};
           } catch(err){
             const raw=String(err&&err.message||err); const code=(raw.match(/^CLOCK_TEST_[A-Z0-9_]+$/)||[])[0]||'CLI_OPERATION_ERROR';
+            if(failureClass==='NONE'&&code==='CLI_OPERATION_ERROR')failureClass=classify(err);
             const allow=/^(?:start(?: timer)?|stop(?: timer)?|pause(?: timer)?|resume(?: timer)?|reset(?: timer)?|delete(?: timer)?|add(?: timer)?|timer|\+1:00|[0-9]{1,2}(?::[0-9]{2}){1,2}|[0-9]{2}h [0-9]{2}m [0-9]{2}s)$/i;
             const knownId=/^(?:com\.android\.deskclock:id\/)?(?:timer(?:_[A-Za-z0-9_]{1,65})?|fab|reset_add|left_button|right_button|button_left|button_right|action_bar_root|tabs)$/;
             const diagnostic=last?last.elements.filter(e=>knownId.test(rawrid(e))&&/^e[0-9]{1,5}$/.test(e.ref)).slice(0,60).map(e=>({ref:e.ref,resource:rid(e),...Object.fromEntries(['text','desc'].filter(k=>typeof e[k]==='string'&&allow.test(e[k].trim())).map(k=>[k,e[k].trim()]))})):[];
             const schema=last?{appMatch:last.app===APP,appPresent:typeof last.app==='string',appLabelClock:last.app==='Clock',snapshotKeys:['seq','app','title','elements'].filter(k=>Object.prototype.hasOwnProperty.call(last,k)),elementKeys:['ref','res','id','type','text','desc','box','value'].filter(k=>last.elements.some(e=>Object.prototype.hasOwnProperty.call(e,k))),fullCount:last.elements.filter(e=>rawrid(e).startsWith(P)).length,shortCount:last.elements.filter(e=>/^[A-Za-z0-9_]{1,80}$/.test(rawrid(e))).length}:null;
-            return {status:'FAIL',phase,code,checks,staleRetries:retries,diagnostic,schema};
+            return {status:'FAIL',phase,subaction,failureClass,code,checks,staleRetries:retries,selectorRecoveries,diagnostic,schema};
           }
           JS
           adb shell -T dumpsys activity activities >/work/foreground-before-timer.txt
@@ -546,6 +587,9 @@ jobs:
           if r['status']=='FAIL':
             phase=r.get('phase'); code=r.get('code'); assert phase in ['initial']+expected; assert isinstance(code,str) and re.fullmatch(r'(?:CLOCK_TEST_[A-Z0-9_]{1,60}|CLI_OPERATION_ERROR)',code)
             print('TIMER_PHASE_FAILED',phase,code)
+            sub=r.get('subaction'); kind=r.get('failureClass')
+            if sub in ('snapshot','keypad','start_selector','start_measure','fab_precheck','fab_selector_tap','fab_postcheck','pause_measure','resume_selector','resume_measure','reset_selector','reset_measure','delete_selector','delete_measure'):print('TIMER_SUBACTION',sub)
+            if kind in ('NONE','STALE_REF','TIMEOUT','AMBIGUOUS','NOT_FOUND','SCREEN_CHANGED','NO_FRAME','REJECTED','INVALID_SELECTOR','TRANSPORT','UNKNOWN'):print('TIMER_FAILURE_CLASS',kind)
             schema=r.get('schema')
             if isinstance(schema,dict):
               summary={k:schema[k] for k in ('appMatch','appPresent','appLabelClock') if type(schema.get(k)) is bool}
@@ -572,6 +616,8 @@ jobs:
           assert checks[4].get('seconds')==120 and checks[5].get('setupSeconds')==0
           n=r.get('staleRetries');assert type(n) is int and 0<=n<=30
           print('TIMER_STALE_REF_RETRIES',n)
+          m=r.get('selectorRecoveries');assert type(m) is int and 0<=m<=2
+          print('TIMER_SELECTOR_POSTCONDITION_RECOVERIES',m)
           print('LUSOR_SYNTHETIC_TIMER_ALL_SIX_CHECKS_PASS')
           PY
           timeout 20 "${cli[@]}" interact --id "$id" --stop --artifacts /work/results >/work/lusor-stop.json 2>/work/lusor-stop.stderr || { echo LUSOR_LOCAL_STOP_FAILED; exit 1; }
