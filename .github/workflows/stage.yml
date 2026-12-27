@@ -1,0 +1,62 @@
+name: Locked package staging
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: locked-package-staging
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify audited lock and stage archives without scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d)
+          trap 'rm -rf "$base"' EXIT
+          mkdir "$base/app" "$base/home" "$base/cache" "$base/archives"
+          touch "$base/user.npmrc" "$base/global.npmrc"
+          cd "$base/app"
+          printf '%s\n' '{"name":"isolated-lusor-audit","version":"1.0.0","private":true,"dependencies":{"lusor-ai":"0.2.10"}}' > package.json
+          curl --fail --silent --show-error --proto '=https' --max-time 30 https://raw.githubusercontent.com/Shohruhmirzo05/lusor-clock-test/a72dfe897b61f497cd2f4d02f3a58eabc4a76c86/package-lock.json -o package-lock.json
+          printf '%s  package-lock.json\n' 960e3a91d1a34cb86e735b71bed04a51ecc09290daa37610613e406000e90366 | sha256sum --check --status
+          python3 - "$base/archives" <<'PY'
+          import hashlib,base64,json,pathlib,urllib.request,urllib.parse,sys,re
+          p=pathlib.Path(sys.argv[1]); lock=json.load(open('package-lock.json'))
+          assert lock['packages']['node_modules/lusor-ai']['version']=='0.2.10'
+          exact={(x['resolved'],x['integrity']) for k,x in lock['packages'].items() if k}
+          assert len(exact)==125
+          for i,(url,sri) in enumerate(sorted(exact)):
+              u=urllib.parse.urlsplit(url)
+              assert u.scheme=='https' and u.netloc=='registry.npmjs.org' and not u.query and not u.fragment
+              assert re.fullmatch(r'sha512-[A-Za-z0-9+/]+={0,2}',sri)
+              with urllib.request.urlopen(url,timeout=30) as r:
+                  assert r.geturl()==url
+                  data=r.read(64*1024*1024+1)
+              assert len(data)<=64*1024*1024
+              assert 'sha512-'+base64.b64encode(hashlib.sha512(data).digest()).decode()==sri
+              (p/f'{i:04d}.tgz').write_bytes(data)
+          print('AUDITED_ARCHIVES_MATCH',len(exact))
+          PY
+          npm_clean() {
+            env -i HOME="$base/home" PATH="$PATH" npm_config_userconfig="$base/user.npmrc" npm_config_globalconfig="$base/global.npmrc" npm_config_cache="$base/cache" npm_config_registry=https://registry.npmjs.org/ npm "$@"
+          }
+          for archive in "$base"/archives/*.tgz; do
+            npm_clean cache add "$archive" --ignore-scripts --loglevel=error >/dev/null
+          done
+          npm_clean ci --offline --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
+          python3 - <<'PY'
+          import json,pathlib,re
+          root=pathlib.Path('node_modules/lusor-ai')
+          p=json.loads((root/'package.json').read_text())
+          assert p['version']=='0.2.10'
+          b=p['bin']
+          assert isinstance(b,dict) and 'lusor-ai' in b
+          q=pathlib.PurePosixPath(b['lusor-ai'])
+          assert not q.is_absolute() and '..' not in q.parts
+          assert (root/q).is_file()
+          print('LOCKED_INSTALL_WITHOUT_SCRIPTS_PASS')
+          print('CLI_ENTRY',str(q))
+          PY
