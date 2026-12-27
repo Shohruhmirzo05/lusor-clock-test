@@ -52,7 +52,7 @@ jobs:
                   for member in tf:
                       count+=1; assert count<=100000
                       path=pathlib.PurePosixPath(member.name)
-                      if not (path.parts and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name and re.fullmatch(r'[A-Za-z0-9_@.-]+',path.parts[0])):
+                      if not (path.parts and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name and all(ord(ch)>=32 and ord(ch)!=127 for ch in member.name) and re.fullmatch(r'[A-Za-z0-9_@.-]+',path.parts[0])):
                           print('ARCHIVE_PATH_REJECTED',name,v,json.dumps(member.name[:240],ensure_ascii=True))
                           raise AssertionError('Unsafe archive path')
                       if prefix is None: prefix=path.parts[0]
@@ -60,14 +60,27 @@ jobs:
                       assert member.isdir() or member.isfile(), 'Unexpected archive type'
                       assert len(path.parts)>1 or member.isdir(), 'Top-level entry must be directory'
                       canonical=path.as_posix()
-                      if canonical in files:
-                          print('ARCHIVE_DUPLICATE_REJECTED',name,v,json.dumps({'canonical':canonical[:240],'current':member.name[:240],'type':member.type.hex(),'previous':files[canonical]},ensure_ascii=True))
-                          raise AssertionError('Duplicate canonical archive path')
-                      files[canonical]={'name':member.name[:240],'type':member.type.hex(),'mode':member.mode}
+                      assert member.mode & 0o7000 == 0, 'Special permission bits'
+                      assert not any(k.startswith(('GNU.sparse','SCHILY.xattr','LIBARCHIVE.xattr')) or k=='linkpath' for k in member.pax_headers), 'Unexpected extended metadata'
                       expanded+=member.size; assert expanded<=256*1024*1024, 'Expanded archive limit'
-                      if path.parts==(prefix,'package.json'):
-                          assert member.isfile() and member.size<2*1024*1024
-                          md=json.load(tf.extractfile(member)); assert md.get('name')==name and md.get('version')==v
+                      digest=None; md=None
+                      if member.isfile():
+                          h=hashlib.sha256()
+                          f=tf.extractfile(member)
+                          if path.parts==(prefix,'package.json'):
+                              assert member.size<2*1024*1024
+                              raw_md=f.read(); h.update(raw_md); md=json.loads(raw_md)
+                          else:
+                              for block in iter(lambda:f.read(1024*1024),b''): h.update(block)
+                          digest=h.hexdigest()
+                      current={'type':member.type.hex(),'mode':member.mode,'size':member.size,'sha256':digest}
+                      if canonical in files:
+                          assert current==files[canonical], 'Conflicting duplicate canonical archive member'
+                          print('IDENTICAL_DUPLICATE',name,v,json.dumps(canonical[:180],ensure_ascii=True))
+                          continue
+                      files[canonical]=current
+                      if md is not None:
+                          assert md.get('name')==name and md.get('version')==v
                           scripts=sorted(set(md.get('scripts',{})) & lifecycle); found=True
               assert found, 'Missing package metadata'
               if scripts: findings.append((name,v,scripts))
