@@ -52,7 +52,9 @@ jobs:
                   for member in tf:
                       count+=1; assert count<=100000
                       path=pathlib.PurePosixPath(member.name)
-                      assert path.parts and path.parts[0]=='package' and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name, 'Unsafe archive path'
+                      if not (path.parts and path.parts[0]=='package' and '..' not in path.parts and not path.is_absolute() and '\\' not in member.name):
+                          print('ARCHIVE_PATH_REJECTED',name,v,json.dumps(member.name[:240],ensure_ascii=True))
+                          raise AssertionError('Unsafe archive path')
                       assert member.isdir() or member.isfile(), 'Unexpected archive type'
                       assert member.name not in files, 'Duplicate archive path'; files.add(member.name)
                       expanded+=member.size; assert expanded<=256*1024*1024, 'Expanded archive limit'
