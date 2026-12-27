@@ -1,0 +1,152 @@
+name: Trusted chroot Android isolation probe
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: trusted-chroot-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Stage official exact Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          command -v setfacl >/dev/null
+          command -v setpriv >/dev/null
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          timeout 360 "$sdkmanager" --install emulator 'system-images;android-34;default;x86_64' </dev/null >/tmp/chroot-sdk.log 2>&1 || { echo SDK_INSTALL_OR_LICENSE_BLOCKED; exit 1; }
+          python3 - "$ANDROID_HOME" <<'PY'
+          import pathlib,sys
+          sdk=pathlib.Path(sys.argv[1])
+          for label,rel,expected in [('EMULATOR','emulator','37.3.10'),('IMAGE','system-images/android-34/default/x86_64','2'),('PLATFORM_TOOLS','platform-tools','37.0.3')]:
+              rev=next(x.split('=',1)[1].strip() for x in (sdk/rel/'source.properties').read_text().splitlines() if x.startswith('Pkg.Revision=')); assert rev==expected,(label,rev,expected)
+              print(label+'_REVISION',rev)
+          PY
+      - name: Probe dedicated nonroot chroot and run clean emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(mktemp -d)
+          chmod 755 "$base"
+          mkdir "$base/rootfs" "$base/work"
+          u=lusor-chroot-probe
+          sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"
+          uid=$(id -u "$u"); gid=$(id -g "$u")
+          sudo chown "$uid:$gid" "$base/work"
+          sudo setfacl -m "u:$u:rw" /dev/kvm
+          cleanup() {
+            sudo setfacl -x "u:$u" /dev/kvm || true
+            sudo userdel "$u" || true
+            sudo rm -rf "$base"
+          }
+          trap cleanup EXIT
+          cat > "$base/probe.sh" <<'PROBE'
+          #!/bin/bash
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(id -u)" = "$EXPECTED_UID"
+          test ! -e /home/runner
+          test ! -e /github
+          test ! -e /workspace
+          test "$(ip -o link show | wc -l)" -eq 1
+          test -z "$(ip route show default)"
+          test -z "$(ip -6 route show default)"
+          python3 - <<'PY'
+          import os,fcntl
+          lines=dict(x.split(':',1) for x in open('/proc/self/status') if ':' in x)
+          for key in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb'):
+              assert int(lines[key].strip(),16)==0,key
+          assert lines['NoNewPrivs'].strip()=='1'
+          assert not lines['Groups'].strip()
+          for key in os.environ:
+              assert not any(x in key.upper() for x in ('TOKEN','SECRET','API_KEY','PASSWORD'))
+          fd=os.open('/dev/kvm',os.O_RDWR|os.O_CLOEXEC)
+          assert fcntl.ioctl(fd,0xAE00,0)==12
+          os.close(fd)
+          print('NONROOT_ZERO_CAPS_NO_NEW_PRIVS_KVM_IOCTL_PASS')
+          PY
+          for m in /usr /sdk /tool-node /tool-java; do
+            findmnt -n -o OPTIONS --target "$m" | grep -Eq '(^|,)ro(,|$)'
+          done
+          node --version
+          java -version
+          adb --version
+          emulator -version
+          echo TRUSTED_MOUNTED_RUNTIME_PASS
+          mkdir -p "$HOME" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          printf 'no\n' | avdmanager create avd --force --name clock-test --package 'system-images;android-34;default;x86_64' >/work/avd.log 2>&1 || { echo AVD_CREATE_FAILED; exit 1; }
+          emulator -avd clock-test -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -accel on -gpu software >/work/emulator.log 2>&1 &
+          emu=$!
+          trap 'kill "$emu" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device || { echo EMULATOR_DEVICE_TIMEOUT; exit 1; }
+          ready=false
+          for attempt in $(seq 1 60); do
+            kill -0 "$emu" || { echo EMULATOR_EXITED; exit 1; }
+            if [ "$(adb shell -T getprop sys.boot_completed | tr -d '\r')" = 1 ]; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true || { echo EMULATOR_BOOT_TIMEOUT; exit 1; }
+          test "$(adb devices | awk '$2=="device"{n++} END{print n+0}')" = 1
+          adb shell -T pm path com.android.deskclock >/work/clock-package.txt
+          grep -q '^package:' /work/clock-package.txt
+          echo TRUSTED_AOSP_CLOCK_EMULATOR_BOOT_PASS
+          PROBE
+          cat > "$base/namespace.sh" <<'NS'
+          #!/bin/bash
+          set -euo pipefail
+          base=$1; uid=$2; gid=$3; node_root=$4; java_root=$5; sdk=$6
+          root="$base/rootfs"
+          mount --make-rprivate /
+          mount -t tmpfs -o mode=0755,nosuid,nodev,noexec,size=64m tmpfs "$root"
+          trap 'umount -R "$root" || true' EXIT
+          mkdir -p "$root"/{usr,etc,dev,proc,sys/devices/system/cpu,tmp,run,work,sdk,tool-node,tool-java}
+          ln -s usr/bin "$root/bin"; ln -s usr/sbin "$root/sbin"; ln -s usr/lib "$root/lib"; ln -s usr/lib64 "$root/lib64"
+          ro_bind() {
+            local src=$1 dst=$2
+            mount --bind "$src" "$dst"
+            mount -o remount,bind,ro,nosuid,nodev "$dst"
+          }
+          ro_bind /usr "$root/usr"
+          ro_bind "$node_root" "$root/tool-node"
+          ro_bind "$java_root" "$root/tool-java"
+          ro_bind "$sdk" "$root/sdk"
+          ro_bind /sys/devices/system/cpu "$root/sys/devices/system/cpu"
+          for name in ld.so.cache; do touch "$root/etc/$name"; ro_bind "/etc/$name" "$root/etc/$name"; done
+          for name in fonts alternatives; do mkdir "$root/etc/$name"; ro_bind "/etc/$name" "$root/etc/$name"; done
+          printf 'root:x:0:0:root:/nonexistent:/usr/sbin/nologin\nprobe:x:%s:%s:probe:/work/home:/usr/sbin/nologin\n' "$uid" "$gid" > "$root/etc/passwd"
+          printf 'root:x:0:\nprobe:x:%s:\n' "$gid" > "$root/etc/group"
+          printf 'hosts: files\npasswd: files\ngroup: files\n' > "$root/etc/nsswitch.conf"
+          printf '127.0.0.1 localhost\n::1 localhost\n' > "$root/etc/hosts"
+          : > "$root/etc/resolv.conf"
+          mount -t proc -o nosuid,nodev,noexec,hidepid=2 proc "$root/proc"
+          mkdir "$root/dev/shm"
+          mount -t tmpfs -o mode=1777,nosuid,nodev,noexec,size=256m tmpfs "$root/dev/shm"
+          for dev in null zero random urandom kvm; do
+            touch "$root/dev/$dev"
+            mount --bind "/dev/$dev" "$root/dev/$dev"
+            mount -o remount,bind,rw,nosuid,noexec,dev "$root/dev/$dev"
+          done
+          ln -s /proc/self/fd "$root/dev/fd"
+          ln -s /proc/self/fd/0 "$root/dev/stdin"; ln -s /proc/self/fd/1 "$root/dev/stdout"; ln -s /proc/self/fd/2 "$root/dev/stderr"
+          mount -t tmpfs -o mode=1777,nosuid,nodev,noexec,size=1g tmpfs "$root/tmp"
+          mount --bind "$base/work" "$root/work"
+          mount -o remount,bind,rw,nosuid,nodev,noexec "$root/work"
+          touch "$root/probe.sh"; ro_bind "$base/probe.sh" "$root/probe.sh"
+          ip link set lo up
+          test "$(ip -o link show | wc -l)" -eq 1
+          test -z "$(ip route show default)"
+          chroot "$root" /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+            /usr/bin/env -i PATH=/tool-node/bin:/tool-java/bin:/sdk/platform-tools:/sdk/emulator:/sdk/cmdline-tools/latest/bin:/usr/bin:/usr/sbin:/bin HOME=/work/home JAVA_HOME=/tool-java ANDROID_HOME=/sdk ANDROID_SDK_ROOT=/sdk ANDROID_AVD_HOME=/work/avd ANDROID_USER_HOME=/work/android XDG_RUNTIME_DIR=/work/runtime LANG=C.UTF-8 EXPECTED_UID="$uid" \
+            /bin/bash /probe.sh
+          NS
+          chmod 644 "$base/probe.sh" "$base/namespace.sh"
+          node_root=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+          java_root=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")
+          sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin unshare --mount --net --pid --fork --kill-child=SIGKILL /bin/bash "$base/namespace.sh" "$base" "$uid" "$gid" "$node_root" "$java_root" "$ANDROID_HOME"
